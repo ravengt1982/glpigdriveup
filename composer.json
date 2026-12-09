@@ -1,0 +1,19 @@
+{
+    "name": "sarlatam/gdrivestorage",
+    "description": "Almacena los documentos adjuntos de GLPI en una Unidad Compartida de Google Drive.",
+    "type": "glpi-plugin",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "php": ">=8.1",
+        "google/apiclient": "^2.15"
+    },
+    "autoload": {
+        "psr-4": {
+            "GlpiPlugin\\Gdrivestorage\\": "src/"
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "optimize-autoloader": true
+    }
+}

@@ -1,0 +1,68 @@
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title">Configuración de Google Drive</h3>
+    </div>
+    <div class="card-body">
+        <form method="post" action="{{ form_url }}" enctype="multipart/form-data">
+            <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+
+            <div class="mb-3">
+                <label class="form-label" for="service_account_file">Archivo JSON de la cuenta de servicio</label>
+                <input class="form-control" type="file" id="service_account_file" name="service_account_file" accept=".json,application/json">
+                <div class="form-text">
+                    {% if settings.has_credentials %}
+                        Credenciales guardadas{% if settings.client_email %} para <code>{{ settings.client_email }}</code>{% endif %}. Suba un archivo solo si desea reemplazarlas.
+                    {% else %}
+                        Aún no hay credenciales guardadas. Se almacenan cifradas en GLPI.
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label" for="service_account_json">O pegue el contenido del JSON</label>
+                <textarea class="form-control font-monospace" id="service_account_json" name="service_account_json" rows="4" autocomplete="off"></textarea>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label" for="root_folder_id">ID de la Unidad compartida</label>
+                <input class="form-control" type="text" id="root_folder_id" name="root_folder_id" value="{{ settings.root_folder_id }}" required>
+                <div class="form-text">Es el último segmento de la URL de la unidad: <code>drive.google.com/drive/folders/&lt;ID&gt;</code>.</div>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label" for="cache_days">Días de copia local en caché</label>
+                <select class="form-select" id="cache_days" name="cache_days">
+                    {% for day in cache_min..cache_max %}
+                        <option value="{{ day }}" {% if day == settings.cache_days %}selected{% endif %}>{{ day }} días</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="d-flex gap-2 flex-wrap">
+                <button class="btn btn-primary" type="submit" name="action" value="save">Guardar</button>
+                <button class="btn btn-outline-secondary" type="submit" name="action" value="test">Probar conexión con Google Drive</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3 class="card-title">Desinstalación</h3>
+    </div>
+    <div class="card-body">
+        <p>Documentos almacenados en Google Drive: <strong>{{ pending_documents }}</strong></p>
+        <p class="text-muted">
+            "Migrar a local" descarga cada archivo al servidor de GLPI, verifica su MD5 y quita el mapeo.
+            Las copias en Google Drive se conservan. Debe ejecutarlo antes de desinstalar el plugin.
+        </p>
+        <form method="post" action="{{ form_url }}">
+            <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+            <button class="btn btn-warning" type="submit" name="action" value="migrate"
+                onclick="return confirm('¿Descargar todos los documentos a GLPI y quitar el mapeo?');"
+                {% if pending_documents == 0 %}disabled{% endif %}>
+                Migrar a local y preparar desinstalación
+            </button>
+        </form>
+    </div>
+</div>
