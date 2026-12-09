@@ -7,6 +7,7 @@ use GlpiPlugin\Gdrivestorage\DriveClient;
 use GlpiPlugin\Gdrivestorage\Mapping;
 use GlpiPlugin\Gdrivestorage\Migrator;
 use GlpiPlugin\Gdrivestorage\Settings;
+use Glpi\Application\View\TemplateRenderer;
 
 Session::checkRight('config', UPDATE);
 
