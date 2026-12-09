@@ -11,7 +11,7 @@ function plugin_gdrivestorage_install()
     $table = Mapping::TABLE;
 
     if (!$DB->tableExists($table)) {
-        $DB->doQueryOrDie(
+        $DB->doQuery(
             "CREATE TABLE `$table` (
                 `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
                 `documents_id` INT UNSIGNED NOT NULL,
@@ -27,8 +27,7 @@ function plugin_gdrivestorage_install()
                 UNIQUE KEY `documents_id` (`documents_id`),
                 KEY `drive_file_id` (`drive_file_id`),
                 KEY `cache_expires_at` (`cache_expires_at`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
-            "create table $table"
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
     }
 
@@ -70,7 +69,7 @@ function plugin_gdrivestorage_uninstall()
     }
 
     if ($DB->tableExists($table)) {
-        $DB->doQueryOrDie("DROP TABLE `$table`", "drop table $table");
+        $DB->doQuery("DROP TABLE `$table`");
     }
 
     $DB->delete('glpi_configs', ['context' => Settings::CONTEXT]);
