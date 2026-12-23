@@ -66,8 +66,6 @@ final class OAuthAuthenticator implements AuthenticatorInterface
             throw new RuntimeException('La cuenta de Google no está conectada. Complete el paso de conexión.');
         }
 
-        $client->setRefreshToken($this->refreshToken);
-
         try {
             $token = $client->fetchAccessTokenWithRefreshToken($this->refreshToken);
         } catch (Throwable $e) {

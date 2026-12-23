@@ -4,12 +4,25 @@
  * GDrive Storage - almacenamiento de documentos de GLPI en Google Drive.
  */
 
-define('PLUGIN_GDRIVESTORAGE_VERSION', '2.0.1');
+define('PLUGIN_GDRIVESTORAGE_VERSION', '2.0.2');
 define('PLUGIN_GDRIVESTORAGE_MIN_GLPI', '12.0.0');
 define('PLUGIN_GDRIVESTORAGE_MAX_GLPI', '12.0.99');
 
 if (file_exists(__DIR__ . '/vendor/autoload.php')) {
     require_once __DIR__ . '/vendor/autoload.php';
+}
+
+/**
+ * GLPI la ejecuta antes de iniciar la sesión.
+ */
+function plugin_gdrivestorage_boot()
+{
+    // El regreso desde Google llega sin la cookie de sesión si samesite es Strict. Sin
+    // esto GLPI crearía una sesión nueva que reemplaza la del administrador.
+    \Glpi\Http\SessionManager::registerPluginStatelessPath(
+        'gdrivestorage',
+        '#^/front/oauth\.callback\.php$#'
+    );
 }
 
 function plugin_init_gdrivestorage()

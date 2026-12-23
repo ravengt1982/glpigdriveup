@@ -135,7 +135,7 @@ Los enlaces ajenos a las páginas de GLPI (por ejemplo, un enlace antiguo enviad
 
 - Solo administradores con permiso `config` UPDATE pueden ver y cambiar la configuración; los endpoints AJAX del Picker validan sesión, permiso y origen.
 - Todas las acciones de configuración usan POST y validan origen/CSRF (en GLPI 12 la protección CSRF nativa es sin tokens; el plugin además comprueba `Origin`/`Referer`/`Sec-Fetch-Site`).
-- El flujo OAuth usa `state` aleatorio de un solo uso con caducidad de 15 minutos, asociado al usuario de la sesión.
+- El flujo OAuth usa `state` aleatorio de un solo uso con caducidad de 15 minutos, asociado al usuario de la sesión. Funciona con `session.cookie_samesite = Strict`: `front/oauth.callback.php` recibe la respuesta de Google sin usar la sesión y la reenvía a `front/oauth.finish.php`, que la valida.
 - Los secretos se cifran con `GLPIKey` (hook `secured_configs` de GLPI 12, con respaldo de cifrado manual) y no se muestran nunca de vuelta. Un campo vacío no sobrescribe el secreto guardado.
 - El alcance OAuth es `drive.file`, por lo que la aplicación solo accede a los archivos que crea y a la carpeta seleccionada mediante Google Picker.
 - No se crean perfiles ni permisos nuevos en GLPI.

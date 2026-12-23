@@ -26,7 +26,7 @@ try {
 } catch (Throwable $e) {
     DocumentHandler::log('OAuth authorize: ' . $e->getMessage(), 'error');
     Settings::setOAuthLastError($e->getMessage());
-    Session::addMessageAfterRedirect('No se pudo iniciar la conexión con Google: ' . $e->getMessage(), false, ERROR);
+    Session::addMessageAfterRedirect('No se pudo iniciar la conexión con Google: ' . htmlescape($e->getMessage()), false, ERROR);
 }
 
 Html::redirect($redirectUrl);

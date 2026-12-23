@@ -2,6 +2,17 @@
 
 Todos los cambios relevantes del plugin GDrive Storage para GLPI.
 
+## [2.0.2] - 2026-12-23
+
+### Corregido
+
+- La conexión con Google fallaba con «El estado OAuth no es válido o expiró» cuando `session.cookie_samesite` es `Strict`, como en la imagen oficial de GLPI. El URI de redirección no cambia.
+- Con la cuenta ya conectada por OAuth, el selector de carpeta, la prueba y todas las operaciones con Drive fallaban por una llamada a un método que no existe en la biblioteca de Google.
+
+### Seguridad
+
+- Los mensajes de error que vienen de Google se escapan antes de mostrarse, y solo se muestran si el `state` es válido.
+
 ## [2.0.1] - 2026-12-23
 
 ### Corregido

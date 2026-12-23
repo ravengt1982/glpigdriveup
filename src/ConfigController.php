@@ -45,6 +45,13 @@ final class ConfigController
         return $CFG_GLPI['root_doc'] . '/plugins/gdrivestorage/front/oauth.authorize.php';
     }
 
+    public static function oauthFinishUrl(): string
+    {
+        global $CFG_GLPI;
+
+        return $CFG_GLPI['root_doc'] . '/plugins/gdrivestorage/front/oauth.finish.php';
+    }
+
     public static function handlePost(): void
     {
         Security::checkCsrf($_POST);
@@ -180,7 +187,7 @@ final class ConfigController
                     foreach ($report['failed'] as $failure) {
                         $message .= ' [' . $failure['id'] . ': ' . $failure['error'] . ']';
                     }
-                    Session::addMessageAfterRedirect($message, false, empty($report['failed']) ? INFO : WARNING);
+                    Session::addMessageAfterRedirect(htmlescape($message), false, empty($report['failed']) ? INFO : WARNING);
                     $redirectStep = $returnStep > 0 ? $returnStep : Settings::STEP_FOLDER;
                     break;
 
@@ -206,7 +213,7 @@ final class ConfigController
             }
         } catch (Throwable $e) {
             DocumentHandler::log('Configuración (' . $action . '): ' . $e->getMessage(), 'error');
-            Session::addMessageAfterRedirect($e->getMessage(), false, ERROR);
+            Session::addMessageAfterRedirect(htmlescape($e->getMessage()), false, ERROR);
             $redirectStep = $returnStep > 0 ? $returnStep : Settings::setupStep();
         }
 

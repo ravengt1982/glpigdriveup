@@ -1,49 +1,48 @@
 <?php
 
-include('../../../inc/includes.php');
+/**
+ * Regreso desde Google.
+ *
+ * Con session.cookie_samesite = Strict el navegador no envía la cookie de sesión de
+ * GLPI en esta petición, porque viene de otro sitio. Por eso esta ruta no usa sesión
+ * (ver plugin_gdrivestorage_boot): solo reenvía la respuesta a oauth.finish.php desde
+ * una página de GLPI, y esa petición sí lleva la cookie. Aquí no se valida ni se
+ * guarda nada; lo hace oauth.finish.php con la sesión del administrador.
+ */
 
 use GlpiPlugin\Gdrivestorage\ConfigController;
-use GlpiPlugin\Gdrivestorage\DocumentHandler;
-use GlpiPlugin\Gdrivestorage\OAuthManager;
-use GlpiPlugin\Gdrivestorage\Settings;
+use Symfony\Component\HttpFoundation\Response;
 
-Session::checkLoginUser();
-Session::checkRight('config', UPDATE);
+$escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
 
-$redirectUrl = ConfigController::formUrl(Settings::STEP_CONNECTION);
-
-try {
-    if (isset($_GET['error']) && $_GET['error'] !== '') {
-        $description = (string) ($_GET['error_description'] ?? $_GET['error']);
-        throw new RuntimeException('Google denegó la autorización: ' . $description);
+$fields = '';
+foreach (['state', 'code', 'error', 'error_description'] as $name) {
+    if (isset($_GET[$name]) && is_string($_GET[$name])) {
+        $fields .= sprintf('<input type="hidden" name="%s" value="%s">', $name, $escape($_GET[$name]));
     }
-
-    $state = (string) ($_GET['state'] ?? '');
-    if (!OAuthManager::validateState($state)) {
-        throw new RuntimeException('El estado OAuth no es válido o expiró. Inicie nuevamente la conexión.');
-    }
-
-    $code = (string) ($_GET['code'] ?? '');
-    if ($code === '') {
-        throw new RuntimeException('Google no devolvió el código de autorización.');
-    }
-
-    $result = OAuthManager::exchangeCode($code);
-    Settings::saveOAuthToken($result['refresh_token'], $result['email']);
-    Settings::saveSetupStep(Settings::STEP_FOLDER);
-
-    $label = $result['email'] !== '' ? $result['email'] : 'cuenta de Google';
-    Session::addMessageAfterRedirect(
-        sprintf('Cuenta conectada correctamente: %s. Ahora seleccione la carpeta de almacenamiento.', $label),
-        false,
-        INFO
-    );
-    $redirectUrl = ConfigController::formUrl(Settings::STEP_FOLDER);
-} catch (Throwable $e) {
-    DocumentHandler::log('OAuth callback: ' . $e->getMessage(), 'error');
-    Settings::setOAuthLastError($e->getMessage());
-    Session::addMessageAfterRedirect('No se pudo conectar la cuenta de Google: ' . $e->getMessage(), false, ERROR);
-    $redirectUrl = ConfigController::formUrl(Settings::STEP_CONNECTION);
 }
+$action = $escape(ConfigController::oauthFinishUrl());
 
-Html::redirect($redirectUrl);
+return new Response(
+    <<<HTML
+        <!DOCTYPE html>
+        <html lang="es">
+        <head><meta charset="UTF-8"><title>GDrive Storage</title></head>
+        <body>
+            <form method="post" action="{$action}">
+                {$fields}
+                <p>Terminando la conexión con Google...</p>
+                <button type="submit">Continuar</button>
+            </form>
+            <script>document.forms[0].submit();</script>
+        </body>
+        </html>
+        HTML,
+    Response::HTTP_OK,
+    [
+        'Content-Type' => 'text/html; charset=UTF-8',
+        'Cache-Control' => 'no-store',
+        'Referrer-Policy' => 'same-origin',
+        'X-Frame-Options' => 'DENY',
+    ]
+);
