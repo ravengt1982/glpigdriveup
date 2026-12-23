@@ -1,15 +1,40 @@
-# GDrive Storage para GLPI
+# GDrive Storage para GLPI 12
 
-Almacena los documentos adjuntos de GLPI en una Unidad compartida de Google Drive mediante una cuenta de servicio.
+Almacena los documentos adjuntos de GLPI en Google Drive y los sirve bajo demanda, sin conservar copias locales de forma permanente.
 
-- Al subir un adjunto, el archivo se copia a Drive en una subcarpeta por año (`<Unidad>/<AAAA>/archivo`) y se elimina del disco local solo si la copia fue exitosa.
-- Al descargar o visualizar un documento, se sirve desde Drive sin escribirlo en disco. Opcionalmente se guarda una copia local en caché durante 7 a 15 días.
-- Al purgar un documento en GLPI, se elimina también en Drive.
-- Antes de desinstalar, "Migrar a local" devuelve los archivos al servidor y verifica su MD5.
+La configuración se realiza íntegramente desde la interfaz de GLPI mediante un asistente de 5 pasos. Se admiten dos modos de autenticación:
 
-Compatibilidad: GLPI 10.0.0 a 12.9.99, PHP 8.1 o superior.
+- **Google Workspace con OAuth (recomendado)**: una cuenta de Google Workspace se conecta mediante OAuth 2.0 con el alcance `drive.file` y se elige la carpeta de destino con **Google Picker**. La aplicación OAuth debe ser de tipo **Interna** en Google Cloud.
+- **Cuenta de servicio (alternativa)**: se sube la clave JSON de una cuenta de servicio y se indica el ID de una carpeta o Unidad compartida a la que se le haya dado acceso.
 
-## 1. Instalar dependencias
+Los secretos (Client secret, API key, refresh token y JSON de la cuenta de servicio) se almacenan cifrados con `GLPIKey` y nunca se devuelven a la interfaz.
+
+## Funcionamiento
+
+- Al subir un adjunto a GLPI, el archivo se envía a la carpeta configurada dentro de una subcarpeta por año (`<carpeta>/<AAAA>/archivo`).
+- Si la subida es correcta y la opción `Eliminar el archivo local` está activa (por defecto), la tarea automática borra el archivo local alrededor de una hora después (o cuando se hayan enviado los correos en cola que lo adjuntan). Si la subida falla, el archivo permanece en el servidor de GLPI.
+- Al descargar o previsualizar un documento, se sirve directamente desde Google Drive en streaming, sin escribir en disco (`cache_days = 0` por defecto). Opcionalmente se puede activar una caché local de 1 a 15 días.
+- Al purgar un documento en GLPI, se elimina también en Google Drive.
+- Antes de desinstalar el plugin, la opción **Migrar a local** descarga los documentos al servidor, verifica su contenido y elimina el mapeo. La desinstalación se bloquea mientras queden documentos mapeados.
+- Los enlaces de descarga nativos (`front/document.send.php?docid=X`) se reescriben automáticamente en el navegador hacia `plugins/gdrivestorage/front/download.php?docid=X` mediante el hook `add_javascript`. El endpoint del plugin aplica los permisos nativos de GLPI (`Document::canViewFile($_GET)`).
+
+## Compatibilidad y requisitos
+
+- GLPI **12.0.0 a 12.0.99**
+- PHP **8.1 o superior**
+- Extensiones PHP: `curl`, `openssl`, `json`, `mbstring`, `fileinfo` (y `zip` solo para construir el paquete)
+- Dependencia `google/apiclient` (^2.15) presente en `vendor/`
+- URL base de GLPI con HTTPS (necesaria para el flujo OAuth y para el origen del Picker)
+
+El paso 1 del asistente comprueba estos requisitos.
+
+## Instalación
+
+### Desde el ZIP distribuible
+
+El ZIP ya incluye `vendor/`. Descomprímalo dentro del directorio `plugins/` de GLPI de forma que quede `plugins/gdrivestorage/` y después instale y active el plugin en **Configuración > Plugins**.
+
+### Desde el repositorio
 
 Dentro del directorio del plugin:
 
@@ -17,85 +42,142 @@ Dentro del directorio del plugin:
 composer install --no-dev --optimize-autoloader
 ```
 
-La carpeta `vendor/` debe quedar dentro de `plugins/gdrivestorage/`.
+Copie o monte el directorio como `plugins/gdrivestorage/` e instale/active el plugin en GLPI.
 
-## 2. Crear la cuenta de servicio en Google Cloud
+## Configurar la URL base de GLPI
 
-1. En [console.cloud.google.com](https://console.cloud.google.com), crear o elegir un proyecto.
-2. Habilitar **Google Drive API** en *APIs y servicios > Biblioteca*.
-3. En *IAM y administración > Cuentas de servicio*, crear una cuenta. No necesita roles de proyecto.
-4. En la cuenta, *Claves > Agregar clave > Crear clave nueva > JSON*. Guarde el archivo en un lugar seguro.
+En **Configuración > General**, establezca la *URL de la aplicación* con el dominio HTTPS definitivo, por ejemplo:
+
+```text
+https://glpi.ejemplo.com
+```
+
+Si GLPI está en un subdirectorio, incluya la ruta (`https://ejemplo.com/glpi`). El plugin construye el URI de redirección OAuth a partir de esta URL:
+
+```text
+https://glpi.ejemplo.com/plugins/gdrivestorage/front/oauth.callback.php
+```
+
+## Configuración en Google Cloud (modo OAuth)
+
+1. Cree o seleccione un proyecto en [Google Cloud Console](https://console.cloud.google.com) dentro de la organización de Google Workspace.
+2. En **APIs y servicios > Biblioteca**, habilite:
+   - **Google Drive API**
+   - **Google Picker API**
+3. En **Google Auth Platform** (o *Pantalla de consentimiento OAuth*):
+   - Tipo de usuario: **Interno** (solo cuentas de la organización).
+   - Nombre de la aplicación, correo de soporte y correo del desarrollador.
+   - En *Acceso a datos* / *Scopes*, añada `https://www.googleapis.com/auth/drive.file` y `https://www.googleapis.com/auth/userinfo.email` si la consola lo solicita.
+4. Cree un **ID de cliente OAuth** de tipo **Aplicación web**:
+   - URI de redirección autorizado: el que muestra el paso 3 del asistente (exactamente, sin barra final adicional).
+5. Cree una **API key** y restrínjala:
+   - Restricción de API: **Google Picker API**.
+   - Restricción de aplicación: orígenes HTTP(S) de su GLPI, por ejemplo `https://glpi.ejemplo.com/*`.
+6. Si la política de Workspace lo exige, en la **Consola de administración de Google Workspace** permita/confíe en el ID de cliente OAuth de la aplicación (**Seguridad > Control de acceso a las apps > Apps de Google** o *API controls*).
+
+Anote el **Client ID**, el **Client secret**, la **API key** y el **número de proyecto** de Google Cloud (se usa como `appId` del Picker).
+
+## Asistente de configuración en GLPI
+
+Abra **Configuración > Plugins > GDrive Storage > Configurar** (solo usuarios con permiso `config` UPDATE).
+
+1. **Requisitos**: comprueba versión de GLPI/PHP, `vendor/`, extensiones, HTTPS, `GLPIKey` y directorio de documentos. Corrija lo que aparezca en rojo y recargue.
+2. **Autenticación**: elija **OAuth (cuenta de Google Workspace)** o **Cuenta de servicio**.
+3. **Credenciales**:
+   - *OAuth*: Client ID, Client secret, API key de Picker y número de proyecto. El URI de redirección se muestra para copiarlo. Los secretos ya guardados aparecen como «Guardado»; dejar el campo vacío conserva el valor actual.
+   - *Cuenta de servicio*: suba el JSON o pegue su contenido. El correo de la cuenta de servicio se muestra para compartir la carpeta.
+4. **Conexión**:
+   - *OAuth*: pulse **Conectar con Google**, autorice con la cuenta de Workspace y vuelva a GLPI. Se muestra el correo conectado y se puede probar la credencial, reconectar o desconectar (revoca el token en Google).
+   - *Cuenta de servicio*: pulse **Probar autenticación** para validar la clave.
+5. **Carpeta y prueba**:
+   - *OAuth*: pulse **Elegir carpeta con Google Picker** y seleccione la carpeta (o Unidad compartida) de destino. El plugin verifica que sea una carpeta con permiso de escritura y guarda su ID.
+   - *Cuenta de servicio*: indique el ID de la carpeta/Unidad compartida y un nombre descriptivo opcional.
+   - Pulse **Probar conexión y activar**: se verifica la carpeta y se sube y borra un archivo temporal de prueba. Si todo va bien, el plugin queda activo.
+
+### Opciones configurables
+
+- **Eliminar el archivo local tras subir**: activado por defecto.
+- **Límite de tamaño por archivo para Drive (MB)**: `0` usa el límite de documentos de GLPI; los archivos que lo superen se conservan solo en local. Valor máximo 2048 MB.
+- **Tamaño de bloque de subida (MB)**: 1 a 32, por defecto 8.
+- **Días de caché local para descargas**: 0 a 15, por defecto **0** (streaming directo, sin escribir en disco).
+- **Nivel de log**: `error`, `info` (por defecto) o `debug`.
+
+## Modo cuenta de servicio (alternativa)
+
+1. En Google Cloud, cree una cuenta de servicio y descargue su clave JSON (**Claves > Agregar clave > Crear clave nueva > JSON**). Habilite **Google Drive API**.
+2. En Google Drive, cree una carpeta o Unidad compartida y comparta con el correo de la cuenta de servicio (`...@...iam.gserviceaccount.com`) como **Gestor de contenido**.
+3. En el asistente, elija *Cuenta de servicio*, suba el JSON, copie el ID de la carpeta (último segmento de `drive.google.com/drive/folders/<ID>`) y ejecute la prueba final.
 
 Si aparece `iam.disableServiceAccountKeyCreation`, un administrador de la organización debe permitir la creación de claves para ese proyecto.
 
-## 3. Dar acceso a la Unidad compartida
+## Descargas y reescritura de enlaces
 
-1. En Google Drive, crear una **Unidad compartida** para los adjuntos de GLPI.
-2. Abrir *Administrar miembros* y agregar el correo de la cuenta de servicio (`...@...iam.gserviceaccount.com`) con el rol **Gestor de contenido**.
-3. Si Google muestra "dominio no compatible", el administrador del dominio debe permitir `gserviceaccount.com` para compartir, o configurar delegación de dominio.
-4. Copiar el ID de la unidad desde la URL `https://drive.google.com/drive/folders/<ID>`.
+GLPI genera enlaces nativos del tipo `front/document.send.php?docid=X&...`. Como el archivo local se elimina tras subirlo a Drive, el plugin registra `public/js/rewrite.js` mediante `add_javascript` para reescribir esos enlaces (atributos `href`, `src`, `srcset`, `poster`, clics y `window.open`) hacia:
 
-## 4. Activar el plugin en GLPI
-
-1. Copiar el directorio `gdrivestorage` a `plugins/` de GLPI.
-2. En *Configuración > Plugins*, instalar y activar **GDrive Storage**.
-3. Abrir la configuración del plugin:
-   - Subir el JSON de la cuenta de servicio o pegar su contenido. Se guarda cifrado con `GLPIKey`.
-   - Escribir el ID de la Unidad compartida.
-   - Elegir los días de caché local (7 a 15).
-4. Pulsar **Probar conexión con Google Drive**. Si falla, el mensaje indica si el problema es de permisos o del ID.
-5. Guardar.
-
-El plugin registra una tarea automática `gdrivestorage_cache_cleanup` que elimina las copias locales vencidas. Verifíquela en *Configuración > Acciones automáticas*.
-
-## 5. Redirigir las descargas de GLPI
-
-Las descargas nativas usan `front/document.send.php?docid=X`. Para que pasen por el plugin hay que redirigir esa ruta a `plugins/gdrivestorage/front/download.php`, conservando el parámetro `docid`.
-
-Si el documento no está en Drive, el endpoint sirve el archivo local, por lo que el comportamiento es el mismo.
-
-### Apache
-
-En la configuración del VirtualHost de GLPI, dentro de `<Directory>` o en el `.htaccess` de la raíz:
-
-```apache
-RewriteEngine On
-RewriteCond %{QUERY_STRING} (^|&)docid=\d+
-RewriteRule ^front/document\.send\.php$ /plugins/gdrivestorage/front/download.php [QSA,L]
+```text
+/plugins/gdrivestorage/front/download.php?docid=X&...
 ```
 
-### Nginx
+Se conservan todos los parámetros de la URL original (`docid`, `itemtype`, `items_id`, etc.). El endpoint `front/download.php`:
 
-```nginx
-location = /front/document.send.php {
-    set $gds_script $document_root/front/document.send.php;
-    if ($args ~* "(^|&)docid=[0-9]+") {
-        set $gds_script $document_root/plugins/gdrivestorage/front/download.php;
-    }
-    fastcgi_pass php-fpm;
-    include fastcgi_params;
-    fastcgi_param SCRIPT_FILENAME $gds_script;
-}
-```
+- localiza el documento y aplica `Document::canViewFile($_GET)`, incluyendo accesos anónimos permitidos por GLPI (por ejemplo FAQ pública);
+- sirve el archivo local si existe;
+- si está en Drive, hace streaming desde la API de Google Drive y opcionalmente guarda la caché local según `cache_days`.
 
-Ajuste `php-fpm` al nombre de su upstream. Nginx no está instalado en el contenedor actual; esta sección queda como referencia.
+Los enlaces ajenos a las páginas de GLPI (por ejemplo, un enlace antiguo enviado por correo) no pasan por el JavaScript; en esos casos conviene usar el enlace del plugin o mantener un proxy/reescritura en el servidor web si se necesita.
 
-> En GLPI 12 el DocumentRoot es `public/`. Verifique que `/plugins/...` sea accesible por la web; si no, agregue un alias hacia el directorio de plugins.
+## Tareas automáticas y registros
 
-## 6. Desinstalar
-
-1. Abrir la configuración del plugin y pulsar **Migrar a local y preparar desinstalación**.
-2. Revisar el informe. Si hay fallos, corríjalos y repita la migración.
-3. Desinstalar el plugin. La desinstalación se bloquea mientras haya documentos en Drive.
-
-Las copias en Google Drive no se eliminan al migrar. Bórrelas manualmente si ya no las necesita.
-
-## Registros
-
-Los errores se escriben en `files/_log/gdrivestorage.log`.
+- Tarea automática `gdrivestorage_cache_cleanup` (cada hora): elimina las copias locales de los archivos ya subidos y la caché vencida. Si actualiza desde 2.0.0 conserva su frecuencia diaria; puede cambiarla. Visible en **Configuración > Acciones automáticas**.
+- Registro: `files/_log/gdrivestorage.log` dentro del directorio de datos de GLPI (en contenedores, normalmente `/var/www/glpi/files/_log/gdrivestorage.log`).
 
 ## Seguridad
 
-- El JSON de la cuenta de servicio es un secreto. No lo comparta por chat ni correo.
-- Solo usuarios con permiso `config` UPDATE pueden ver y cambiar la configuración.
-- Rote la clave de la cuenta de servicio periódicamente.
+- Solo administradores con permiso `config` UPDATE pueden ver y cambiar la configuración; los endpoints AJAX del Picker validan sesión, permiso y origen.
+- Todas las acciones de configuración usan POST y validan origen/CSRF (en GLPI 12 la protección CSRF nativa es sin tokens; el plugin además comprueba `Origin`/`Referer`/`Sec-Fetch-Site`).
+- El flujo OAuth usa `state` aleatorio de un solo uso con caducidad de 15 minutos, asociado al usuario de la sesión.
+- Los secretos se cifran con `GLPIKey` (hook `secured_configs` de GLPI 12, con respaldo de cifrado manual) y no se muestran nunca de vuelta. Un campo vacío no sobrescribe el secreto guardado.
+- El alcance OAuth es `drive.file`, por lo que la aplicación solo accede a los archivos que crea y a la carpeta seleccionada mediante Google Picker.
+- No se crean perfiles ni permisos nuevos en GLPI.
+
+## Migración y desinstalación
+
+1. En **Mantenimiento y desinstalación**, pulse **Migrar a local**. Se descargan todos los documentos mapeados, se verifica su contenido y se elimina el mapeo.
+2. Revise el informe; si hay fallos, corríjalos y repita.
+3. Desinstale el plugin desde **Configuración > Plugins**. La desinstalación se bloquea si aún hay documentos en Drive, revoca el token OAuth si existe y elimina la tabla y configuración del plugin.
+
+Las copias en Google Drive no se borran durante la migración; elimínelas manualmente si ya no las necesita. **Reiniciar configuración** en el asistente borra las credenciales y el estado del asistente (y revoca OAuth), pero no elimina archivos de Drive ni el mapeo de documentos.
+
+## Construir el ZIP distribuible
+
+El ZIP debe incluir `vendor/`. Con `vendor/` ya instalado:
+
+```bash
+# En Linux/macOS o en el servidor (requiere zip o php)
+bash scripts/build-zip.sh
+
+# En Windows
+powershell -ExecutionPolicy Bypass -File scripts\build-zip.ps1
+```
+
+Si el servidor no tiene `zip` ni `composer` en el host, puede ejecutar el script PHP dentro del contenedor de GLPI (si la extensión `zip` está disponible), por ejemplo:
+
+```bash
+podman exec systemd-glpi-web php /var/www/glpi/plugins/gdrivestorage/scripts/build-zip.php
+```
+
+El resultado se guarda en `dist/gdrivestorage-<versión>.zip` con la carpeta raíz `gdrivestorage/`.
+
+## Solución de problemas
+
+- **`redirect_uri_mismatch`**: el URI del paso 3 debe coincidir carácter a carácter con el registrado en el cliente OAuth; revise esquema, dominio, ruta y que no sobre una barra final.
+- **`access_denied` o «app no verificada/bloqueada»**: confirme que el tipo de consentimiento es **Interno**, que la cuenta pertenece a la organización y que la consola de administración de Workspace permite el ID de cliente.
+- **`invalid_grant`**: la autorización fue revocada o caducó; pulse **Volver a autorizar** y luego **Probar conexión y activar**.
+- **403 / `insufficientPermissions` en la carpeta**: la cuenta no tiene permiso de escritura en la carpeta elegida. En OAuth vuelva a elegirla con el Picker; en cuenta de servicio comparta la carpeta con la cuenta de servicio como Gestor de contenido.
+- **No se abre Google Picker**: verifique que la API de Picker está habilitada, que la API key no está restringida a otra API u otro origen, que el número de proyecto es correcto y que el navegador no bloquea ventanas/scripts de Google.
+- **`storageQuotaExceeded`**: la cuota de la cuenta de Google está agotada.
+- **El documento no está disponible temporalmente**: revise `files/_log/gdrivestorage.log`; puede ser un problema de red, credenciales revocadas o permisos sobre la carpeta.
+
+## Licencia
+
+GPL-2.0-or-later. Consulte [LICENSE](LICENSE) y [CHANGELOG.md](CHANGELOG.md).

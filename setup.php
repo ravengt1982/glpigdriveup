@@ -4,9 +4,9 @@
  * GDrive Storage - almacenamiento de documentos de GLPI en Google Drive.
  */
 
-define('PLUGIN_GDRIVESTORAGE_VERSION', '1.0.0');
-define('PLUGIN_GDRIVESTORAGE_MIN_GLPI', '10.0.0');
-define('PLUGIN_GDRIVESTORAGE_MAX_GLPI', '12.9.99');
+define('PLUGIN_GDRIVESTORAGE_VERSION', '2.0.1');
+define('PLUGIN_GDRIVESTORAGE_MIN_GLPI', '12.0.0');
+define('PLUGIN_GDRIVESTORAGE_MAX_GLPI', '12.0.99');
 
 if (file_exists(__DIR__ . '/vendor/autoload.php')) {
     require_once __DIR__ . '/vendor/autoload.php';
@@ -18,17 +18,43 @@ function plugin_init_gdrivestorage()
 
     $PLUGIN_HOOKS['csrf_compliant']['gdrivestorage'] = true;
 
+    // Secretos gestionados por el plugin: GLPI los cifra con GLPIKey al guardarlos
+    // y los migra automáticamente si se rota la clave.
+    $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::SECURED_CONFIGS]['gdrivestorage'] = [
+        'oauth_client_secret',
+        'picker_api_key',
+        'oauth_refresh_token',
+        'service_account_json',
+    ];
+
     if (!plugin_gdrivestorage_check_prerequisites(false)) {
         return;
     }
 
     $PLUGIN_HOOKS['item_add']['gdrivestorage'] = [
         'Document' => ['GlpiPlugin\Gdrivestorage\DocumentHandler', 'onDocumentAdd'],
+        'QueuedNotification' => ['GlpiPlugin\Gdrivestorage\MailDocuments', 'onQueuedNotification'],
+    ];
+    $PLUGIN_HOOKS['item_update']['gdrivestorage'] = [
+        'Document' => ['GlpiPlugin\Gdrivestorage\DocumentHandler', 'onDocumentUpdate'],
+        'QueuedNotification' => ['GlpiPlugin\Gdrivestorage\MailDocuments', 'onQueuedNotification'],
     ];
     $PLUGIN_HOOKS['item_purge']['gdrivestorage'] = [
         'Document' => ['GlpiPlugin\Gdrivestorage\DocumentHandler', 'onDocumentPurge'],
     ];
     $PLUGIN_HOOKS['config_page']['gdrivestorage'] = 'front/config.form.php';
+
+    // GLPI sirve los archivos estáticos desde public/, sin ese prefijo en la URL.
+    $PLUGIN_HOOKS['add_javascript']['gdrivestorage'] = ['js/rewrite.js'];
+    $PLUGIN_HOOKS['add_javascript_anonymous_page']['gdrivestorage'] = ['js/rewrite.js'];
+
+    // Igual que front/document.send.php: admite visitantes sin sesión (FAQ pública).
+    // front/download.php decide el acceso con Document::canViewFile().
+    \Glpi\Http\Firewall::addPluginStrategyForLegacyScripts(
+        'gdrivestorage',
+        '#^/front/download\.php$#',
+        \Glpi\Http\Firewall::STRATEGY_NO_CHECK
+    );
 }
 
 function plugin_version_gdrivestorage()
@@ -38,7 +64,7 @@ function plugin_version_gdrivestorage()
         'version' => PLUGIN_GDRIVESTORAGE_VERSION,
         'author' => 'SARLATAM',
         'license' => 'GPLv2+',
-        'homepage' => '',
+        'homepage' => 'https://github.com/ravengt1982/glpigdriveup',
         'requirements' => [
             'glpi' => [
                 'min' => PLUGIN_GDRIVESTORAGE_MIN_GLPI,
@@ -71,7 +97,7 @@ function plugin_gdrivestorage_check_prerequisites($verbose = true)
     }
 
     if (!file_exists(__DIR__ . '/vendor/autoload.php')) {
-        $errors[] = 'Ejecute "composer install" dentro del directorio del plugin.';
+        $errors[] = 'Ejecute "composer install" dentro del directorio del plugin o use el paquete ZIP con vendor/.';
     }
 
     if ($errors === []) {

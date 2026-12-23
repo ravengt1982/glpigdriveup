@@ -1,11 +1,20 @@
 {
     "name": "sarlatam/gdrivestorage",
-    "description": "Almacena los documentos adjuntos de GLPI en una Unidad Compartida de Google Drive.",
+    "description": "Almacena los documentos adjuntos de GLPI en Google Drive con OAuth (cuenta de Workspace y Google Picker) o cuenta de servicio.",
     "type": "glpi-plugin",
     "license": "GPL-2.0-or-later",
+    "keywords": [
+        "glpi",
+        "plugin",
+        "google-drive",
+        "storage"
+    ],
     "require": {
         "php": ">=8.1",
-        "google/apiclient": "^2.15"
+        "google/apiclient": "^2.15",
+        "guzzlehttp/guzzle": "^7.8.2",
+        "guzzlehttp/promises": "^2.0",
+        "guzzlehttp/psr7": "^2.6.3"
     },
     "autoload": {
         "psr-4": {
