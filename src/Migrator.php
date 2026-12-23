@@ -3,7 +3,6 @@
 namespace GlpiPlugin\Gdrivestorage;
 
 use Document;
-use RuntimeException;
 use Throwable;
 
 final class Migrator
@@ -26,11 +25,11 @@ final class Migrator
             $target = DocumentHandler::localPath((string) $document->fields['filepath']);
 
             try {
-                $md5 = $drive->downloadToFile((string) $row['drive_file_id'], $target);
+                $sha1 = (string) ($document->fields['sha1sum'] ?? '');
 
-                if (!empty($row['md5_checksum']) && !hash_equals((string) $row['md5_checksum'], $md5)) {
-                    @unlink($target);
-                    throw new RuntimeException('La verificación MD5 no coincide.');
+                // Si el archivo vigente ya está en local no se toca.
+                if (!is_file($target) || ($sha1 !== '' && sha1_file($target) !== $sha1)) {
+                    $drive->downloadToFile((string) $row['drive_file_id'], $target, $sha1);
                 }
 
                 Mapping::deleteByDocument($documentId);

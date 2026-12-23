@@ -1,68 +1,615 @@
+{% set auth_mode = settings.auth_mode %}
+{% set steps = [
+    {'num': 1, 'title': 'Requisitos', 'subtitle': 'Comprobaciones del entorno'},
+    {'num': 2, 'title': 'Autenticación', 'subtitle': 'OAuth o cuenta de servicio'},
+    {'num': 3, 'title': 'Credenciales', 'subtitle': 'Google Cloud'},
+    {'num': 4, 'title': 'Conexión', 'subtitle': 'Autorizar la cuenta'},
+    {'num': 5, 'title': 'Carpeta y prueba', 'subtitle': 'Seleccionar y verificar'}
+] %}
+
 <div class="card mb-3">
-    <div class="card-header">
-        <h3 class="card-title">Configuración de Google Drive</h3>
+    <div class="card-header d-flex align-items-center justify-content-between">
+        <h3 class="card-title mb-0">
+            <i class="ti ti-brand-google-drive me-1"></i>
+            GDrive Storage
+            {% if plugin_version %}<small class="text-muted ms-1">v{{ plugin_version }}</small>{% endif %}
+        </h3>
+        <div>
+            {% if settings.is_configured %}
+                <span class="badge bg-green-lt">Plugin activo</span>
+            {% elseif settings.is_provisioned %}
+                <span class="badge bg-orange-lt">Configuración pendiente de prueba</span>
+            {% else %}
+                <span class="badge bg-secondary-lt">Configuración incompleta</span>
+            {% endif %}
+        </div>
     </div>
     <div class="card-body">
-        <form method="post" action="{{ form_url }}" enctype="multipart/form-data">
+        <p class="text-muted mb-3">
+            Asistente de configuración. Los secretos se guardan cifrados con <code>GLPIKey</code> y nunca se vuelven a mostrar.
+            Solo los administradores con permiso de configuración pueden acceder a esta pantalla.
+        </p>
+        <ul class="nav nav-pills flex-wrap gap-2" role="tablist">
+            {% for s in steps %}
+                <li class="nav-item">
+                    <a class="nav-link {% if s.num == step %}active{% elseif s.num < step %}text-success{% endif %}"
+                       href="{{ form_url }}?step={{ s.num }}">
+                        <span class="badge {% if s.num == step %}bg-white text-primary{% else %}bg-secondary-lt{% endif %} me-1">{{ s.num }}</span>
+                        {{ s.title }}
+                    </a>
+                </li>
+            {% endfor %}
+        </ul>
+    </div>
+</div>
+
+{% if step == 1 %}
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title">Paso 1 · Requisitos del entorno</h3>
+    </div>
+    <div class="card-body">
+        <div class="list-group mb-3">
+            {% for item in requirements %}
+                <div class="list-group-item d-flex align-items-start gap-2">
+                    {% if item.ok %}
+                        <span class="text-success fs-3 lh-1"><i class="ti ti-circle-check"></i></span>
+                    {% else %}
+                        <span class="text-danger fs-3 lh-1"><i class="ti ti-circle-x"></i></span>
+                    {% endif %}
+                    <div>
+                        <div class="fw-bold">{{ item.label }}</div>
+                        <div class="text-muted small">{{ item.detail }}</div>
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+
+        {% if requirements_ok %}
+            <div class="alert alert-success mb-3">
+                Todos los requisitos se cumplen. Puede continuar con la configuración.
+            </div>
+            <form method="post" action="{{ form_url }}">
+                <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="return_step" value="1">
+                <input type="hidden" name="step" value="2">
+                <button class="btn btn-primary" type="submit" name="action" value="goto">
+                    Continuar <i class="ti ti-arrow-right ms-1"></i>
+                </button>
+            </form>
+        {% else %}
+            <div class="alert alert-warning mb-3">
+                Corrija los requisitos marcados en rojo. Cuando termine, recargue esta página.
+                Si la URL base no usa HTTPS, configúrela en <em>Configuración &gt; General &gt; URL de la aplicación</em>.
+            </div>
+            <a class="btn btn-outline-secondary" href="{{ form_url }}?step=1">
+                <i class="ti ti-refresh me-1"></i>Volver a comprobar
+            </a>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
+
+{% if step == 2 %}
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title">Paso 2 · Modo de autenticación</h3>
+    </div>
+    <div class="card-body">
+        <form method="post" action="{{ form_url }}">
             <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="return_step" value="2">
 
             <div class="mb-3">
-                <label class="form-label" for="service_account_file">Archivo JSON de la cuenta de servicio</label>
-                <input class="form-control" type="file" id="service_account_file" name="service_account_file" accept=".json,application/json">
+                <label class="form-check card p-3 {% if auth_mode == 'oauth' or auth_mode == '' %}border-primary{% endif %}">
+                    <div class="d-flex align-items-start gap-2">
+                        <input class="form-check-input mt-1" type="radio" name="auth_mode" value="oauth" id="auth_mode_oauth"
+                               {% if auth_mode == 'oauth' or auth_mode == '' %}checked{% endif %}>
+                        <div>
+                            <div class="fw-bold">
+                                Cuenta de Google Workspace (OAuth) <span class="badge bg-blue-lt ms-1">Recomendado</span>
+                            </div>
+                            <div class="text-muted small mt-1">
+                                Una sola cuenta de Google Workspace conectada por OAuth con permiso <code>drive.file</code>.
+                                La aplicación solo accede a los archivos que crea y a la carpeta elegida con Google Picker.
+                                Los archivos nuevos se crean con el propietario de la cuenta (cuota y propiedad de la organización).
+                            </div>
+                        </div>
+                    </div>
+                </label>
+
+                <label class="form-check card p-3 mt-2 {% if auth_mode == 'service_account' %}border-primary{% endif %}">
+                    <div class="d-flex align-items-start gap-2">
+                        <input class="form-check-input mt-1" type="radio" name="auth_mode" value="service_account" id="auth_mode_sa"
+                               {% if auth_mode == 'service_account' %}checked{% endif %}>
+                        <div>
+                            <div class="fw-bold">Cuenta de servicio (JSON)</div>
+                            <div class="text-muted small mt-1">
+                                Modo alternativo. La cuenta de servicio sube los archivos a una carpeta o Unidad compartida
+                                a la que se le haya dado permiso explícitamente. Requiere haber descargado la clave JSON.
+                            </div>
+                        </div>
+                    </div>
+                </label>
+            </div>
+
+            <div class="d-flex gap-2 flex-wrap">
+                <a class="btn btn-outline-secondary" href="{{ form_url }}?step=1">Atrás</a>
+                <button class="btn btn-primary" type="submit" name="action" value="save_auth_mode">
+                    Guardar y continuar <i class="ti ti-arrow-right ms-1"></i>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
+{% if step == 3 %}
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title">Paso 3 · Credenciales de Google Cloud</h3>
+    </div>
+    <div class="card-body">
+        {% if auth_mode == '' %}
+            <div class="alert alert-warning">
+                Seleccione primero un modo de autenticación.
+                <a class="ms-2" href="{{ form_url }}?step=2">Ir al paso 2</a>
+            </div>
+        {% elseif auth_mode == 'oauth' %}
+            <div class="alert alert-info">
+                Cree un proyecto en <strong>Google Cloud Console</strong> con la organización de su cuenta de Workspace y configure:
+                <ol class="mb-0 mt-2">
+                    <li>Habilitar <strong>Google Drive API</strong> y <strong>Google Picker API</strong> en <em>APIs y servicios &gt; Biblioteca</em>.</li>
+                    <li>En <em>Google Auth Platform</em> (o <em>Pantalla de consentimiento OAuth</em>) elegir tipo <strong>Interno</strong> y registrar la aplicación.</li>
+                    <li>Crear un <strong>ID de cliente OAuth</strong> de tipo <em>Aplicación web</em> con el URI de redirección que aparece abajo.</li>
+                    <li>Crear una <strong>API key</strong> restringida a la API de Google Picker y a los orígenes HTTP de su dominio.</li>
+                    <li>En la consola de administración de Google Workspace, permitir el acceso de la aplicación (ID de cliente) si la política lo exige.</li>
+                </ol>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label" for="gdrs-redirect-uri">URI de redirección autorizado</label>
+                <div class="input-group">
+                    <input class="form-control font-monospace" id="gdrs-redirect-uri" type="text"
+                           value="{{ settings.redirect_uri }}" readonly>
+                    <button class="btn btn-outline-secondary" type="button" data-copy-target="gdrs-redirect-uri">
+                        <i class="ti ti-copy"></i> Copiar
+                    </button>
+                </div>
                 <div class="form-text">
-                    {% if settings.has_credentials %}
-                        Credenciales guardadas{% if settings.client_email %} para <code>{{ settings.client_email }}</code>{% endif %}. Suba un archivo solo si desea reemplazarlas.
-                    {% else %}
-                        Aún no hay credenciales guardadas. Se almacenan cifradas en GLPI.
+                    Debe coincidir exactamente con el URI registrado en el cliente OAuth de tipo aplicación web.
+                    {% if not settings.has_https %}
+                        <span class="text-danger">La URL base actual no usa HTTPS.</span>
                     {% endif %}
                 </div>
             </div>
 
-            <div class="mb-3">
-                <label class="form-label" for="service_account_json">O pegue el contenido del JSON</label>
-                <textarea class="form-control font-monospace" id="service_account_json" name="service_account_json" rows="4" autocomplete="off"></textarea>
+            <form method="post" action="{{ form_url }}" autocomplete="off">
+                <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="return_step" value="3">
+
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label" for="oauth_client_id">Client ID de OAuth</label>
+                        <input class="form-control font-monospace" id="oauth_client_id" name="oauth_client_id" type="text"
+                               value="{{ settings.oauth_client_id }}" placeholder="123456-xxxx.apps.googleusercontent.com" required>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" for="oauth_project_number">
+                            Número de proyecto de Google Cloud
+                        </label>
+                        <input class="form-control font-monospace" id="oauth_project_number" name="oauth_project_number" type="text"
+                               inputmode="numeric" pattern="[0-9]+" value="{{ settings.oauth_project_number }}" required>
+                        <div class="form-text">Se usa como <code>appId</code> del selector de Google Picker.</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" for="oauth_client_secret">
+                            Client secret de OAuth
+                            {% if settings.has_oauth_client_secret %}
+                                <span class="badge bg-green-lt ms-1">Guardado</span>
+                            {% endif %}
+                        </label>
+                        <input class="form-control" id="oauth_client_secret" name="oauth_client_secret" type="password"
+                               autocomplete="new-password"
+                               placeholder="{% if settings.has_oauth_client_secret %}Guardado: deje vacío para conservar{% else %}GOCSPX-...{% endif %}"
+                               {% if not settings.has_oauth_client_secret %}required{% endif %}>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" for="picker_api_key">
+                            API key de Google Picker
+                            {% if settings.has_picker_api_key %}
+                                <span class="badge bg-green-lt ms-1">Guardada</span>
+                            {% endif %}
+                        </label>
+                        <input class="form-control" id="picker_api_key" name="picker_api_key" type="password"
+                               autocomplete="new-password"
+                               placeholder="{% if settings.has_picker_api_key %}Guardada: deje vacío para conservar{% else %}AIza...{% endif %}"
+                               {% if not settings.has_picker_api_key %}required{% endif %}>
+                    </div>
+                </div>
+
+                <div class="text-muted small mt-3">
+                    Los secretos se cifran antes de guardarse. Un campo de secreto vacío conserva el valor ya almacenado.
+                </div>
+
+                <div class="d-flex gap-2 flex-wrap mt-3">
+                    <a class="btn btn-outline-secondary" href="{{ form_url }}?step=2">Atrás</a>
+                    <button class="btn btn-primary" type="submit" name="action" value="save_oauth">
+                        Guardar credenciales y continuar <i class="ti ti-arrow-right ms-1"></i>
+                    </button>
+                </div>
+            </form>
+        {% elseif auth_mode == 'service_account' %}
+            <div class="alert alert-info">
+                Cree una cuenta de servicio en <strong>Google Cloud Console</strong>, habilite <strong>Google Drive API</strong>
+                y genere una clave JSON (<em>Claves &gt; Agregar clave &gt; Crear clave nueva &gt; JSON</em>).
+                Después comparta la carpeta o Unidad compartida de destino con el correo de la cuenta de servicio
+                como <strong>Gestor de contenido</strong>.
             </div>
 
-            <div class="mb-3">
-                <label class="form-label" for="root_folder_id">ID de la Unidad compartida</label>
-                <input class="form-control" type="text" id="root_folder_id" name="root_folder_id" value="{{ settings.root_folder_id }}" required>
-                <div class="form-text">Es el último segmento de la URL de la unidad: <code>drive.google.com/drive/folders/&lt;ID&gt;</code>.</div>
-            </div>
+            <form method="post" action="{{ form_url }}" enctype="multipart/form-data" autocomplete="off">
+                <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="return_step" value="3">
 
-            <div class="mb-3">
-                <label class="form-label" for="cache_days">Días de copia local en caché</label>
-                <select class="form-select" id="cache_days" name="cache_days">
-                    {% for day in cache_min..cache_max %}
-                        <option value="{{ day }}" {% if day == settings.cache_days %}selected{% endif %}>{{ day }} días</option>
-                    {% endfor %}
-                </select>
+                {% if settings.has_service_account %}
+                    <div class="alert alert-success">
+                        Credenciales guardadas para <code>{{ settings.service_account_email }}</code>.
+                        Suba un archivo o pegue un JSON solo si desea reemplazarlas.
+                    </div>
+                {% endif %}
+
+                <div class="mb-3">
+                    <label class="form-label" for="service_account_file">Archivo JSON de la cuenta de servicio</label>
+                    <input class="form-control" type="file" id="service_account_file" name="service_account_file"
+                           accept=".json,application/json">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="service_account_json">O pegue el contenido del JSON</label>
+                    <textarea class="form-control font-monospace" id="service_account_json" name="service_account_json"
+                              rows="5" spellcheck="false"
+                              placeholder="{% if settings.has_service_account %}Deje vacío para conservar el JSON guardado{% else %}{&quot;type&quot;: &quot;service_account&quot;, ...}{% endif %}"></textarea>
+                </div>
+                <div class="text-muted small mb-3">
+                    El JSON se cifra con <code>GLPIKey</code> y nunca se devuelve a la interfaz.
+                </div>
+
+                <div class="d-flex gap-2 flex-wrap">
+                    <a class="btn btn-outline-secondary" href="{{ form_url }}?step=2">Atrás</a>
+                    <button class="btn btn-primary" type="submit" name="action" value="save_service_account">
+                        Guardar y continuar <i class="ti ti-arrow-right ms-1"></i>
+                    </button>
+                </div>
+            </form>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
+
+{% if step == 4 %}
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title">Paso 4 · Conexión con Google</h3>
+    </div>
+    <div class="card-body">
+        {% if auth_mode == 'oauth' %}
+            {% if settings.oauth_last_error %}
+                <div class="alert alert-danger">
+                    <strong>Último error:</strong> {{ settings.oauth_last_error }}
+                </div>
+            {% endif %}
+
+            {% if settings.has_oauth_refresh_token %}
+                <div class="alert alert-success">
+                    Cuenta de Google conectada{% if settings.oauth_connected_email %}: <strong>{{ settings.oauth_connected_email }}</strong>{% endif %}.
+                    {% if settings.oauth_connected_at %}<div class="small">Conectada el {{ settings.oauth_connected_at }}</div>{% endif %}
+                </div>
+            {% else %}
+                <div class="alert alert-secondary">
+                    La cuenta de Google aún no está conectada. Pulse <strong>Conectar con Google</strong> y autorice el acceso
+                    con la cuenta de Workspace que almacenará los documentos. Si Google muestra una pantalla de advertencia
+                    para una aplicación interna del dominio, continúe con la cuenta autorizada por su administrador.
+                </div>
+            {% endif %}
+
+            <div class="d-flex gap-2 flex-wrap align-items-center mb-3">
+                <form method="post" action="{{ oauth_start_url }}">
+                    <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+                    <button class="btn btn-primary" type="submit">
+                        <i class="ti ti-login me-1"></i>
+                        {% if settings.has_oauth_refresh_token %}Volver a autorizar o cambiar de cuenta{% else %}Conectar con Google{% endif %}
+                    </button>
+                </form>
+
+                {% if settings.has_oauth_refresh_token %}
+                    <form method="post" action="{{ form_url }}">
+                        <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+                        <input type="hidden" name="return_step" value="4">
+                        <button class="btn btn-outline-secondary" type="submit" name="action" value="test_credentials">
+                            <i class="ti ti-plug-connected me-1"></i>Probar credenciales
+                        </button>
+                    </form>
+                    <form method="post" action="{{ form_url }}">
+                        <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+                        <input type="hidden" name="return_step" value="4">
+                        <button class="btn btn-outline-danger" type="submit" name="action" value="disconnect"
+                                onclick="return confirm('¿Desconectar la cuenta de Google y revocar la autorización?');">
+                            <i class="ti ti-unlink me-1"></i>Desconectar
+                        </button>
+                    </form>
+                {% endif %}
             </div>
 
             <div class="d-flex gap-2 flex-wrap">
-                <button class="btn btn-primary" type="submit" name="action" value="save">Guardar</button>
-                <button class="btn btn-outline-secondary" type="submit" name="action" value="test">Probar conexión con Google Drive</button>
+                <a class="btn btn-outline-secondary" href="{{ form_url }}?step=3">Atrás</a>
+                {% if settings.has_oauth_refresh_token %}
+                    <a class="btn btn-primary" href="{{ form_url }}?step=5">
+                        Continuar a selección de carpeta <i class="ti ti-arrow-right ms-1"></i>
+                    </a>
+                {% endif %}
             </div>
+        {% elseif auth_mode == 'service_account' %}
+            {% if settings.last_test_at %}
+                {% if settings.last_test_ok == '1' %}
+                    <div class="alert alert-success">Última prueba correcta: {{ settings.last_test_at }}</div>
+                {% else %}
+                    <div class="alert alert-danger">
+                        Última prueba fallida ({{ settings.last_test_at }}): {{ settings.last_test_error }}
+                    </div>
+                {% endif %}
+            {% endif %}
+
+            {% if settings.has_service_account %}
+                <div class="alert alert-info">
+                    Cuenta de servicio configurada: <code>{{ settings.service_account_email }}</code>.
+                    Compruebe que la carpeta de destino esté compartida con este correo antes de continuar.
+                </div>
+            {% else %}
+                <div class="alert alert-warning">Falta guardar el JSON de la cuenta de servicio en el paso anterior.</div>
+            {% endif %}
+
+            <form method="post" action="{{ form_url }}" class="mb-3">
+                <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="return_step" value="4">
+                <button class="btn btn-outline-secondary" type="submit" name="action" value="test_credentials"
+                        {% if not settings.has_service_account %}disabled{% endif %}>
+                    <i class="ti ti-plug-connected me-1"></i>Probar autenticación
+                </button>
+            </form>
+
+            <div class="d-flex gap-2 flex-wrap">
+                <a class="btn btn-outline-secondary" href="{{ form_url }}?step=3">Atrás</a>
+                {% if settings.has_service_account %}
+                    <a class="btn btn-primary" href="{{ form_url }}?step=5">
+                        Continuar a carpeta <i class="ti ti-arrow-right ms-1"></i>
+                    </a>
+                {% endif %}
+            </div>
+        {% else %}
+            <div class="alert alert-warning">
+                No hay modo de autenticación seleccionado. <a href="{{ form_url }}?step=2">Ir al paso 2</a>
+            </div>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
+
+{% if step == 5 %}
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title">Paso 5 · Carpeta de almacenamiento y prueba final</h3>
+    </div>
+    <div class="card-body">
+        {% if settings.root_folder_id %}
+            <div class="alert alert-info">
+                Carpeta configurada:
+                {% if settings.folder_name %}<strong>{{ settings.folder_name }}</strong> · {% endif %}
+                <code>{{ settings.root_folder_id }}</code>
+            </div>
+        {% else %}
+            <div class="alert alert-secondary">
+                Aún no hay una carpeta de almacenamiento configurada.
+            </div>
+        {% endif %}
+
+        {% if auth_mode == 'oauth' %}
+            {% if not settings.has_oauth_refresh_token %}
+                <div class="alert alert-warning">
+                    Conecte primero la cuenta de Google en el <a href="{{ form_url }}?step=4">paso 4</a>.
+                </div>
+            {% else %}
+                <div class="mb-3">
+                    <p class="mb-2">
+                        Elija la carpeta de Google Drive donde se guardarán los documentos. Los archivos se organizarán
+                        automáticamente en subcarpetas por año. Con el permiso <code>drive.file</code>, la carpeta elegida
+                        en el selector queda autorizada para esta aplicación.
+                    </p>
+                    <button class="btn btn-primary" type="button" id="gdrs-pick-folder"
+                            data-picker-token-url="{{ picker_token_url }}"
+                            data-picker-save-url="{{ picker_save_url }}"
+                            data-csrf="{{ csrf_token }}">
+                        <i class="ti ti-folder-search me-1"></i>Elegir carpeta con Google Picker
+                    </button>
+                    <div class="form-text mt-2" id="gdrs-picker-status" aria-live="polite"></div>
+                </div>
+            {% endif %}
+        {% elseif auth_mode == 'service_account' %}
+            <form method="post" action="{{ form_url }}" class="mb-3">
+                <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="return_step" value="5">
+                <div class="row g-3">
+                    <div class="col-md-7">
+                        <label class="form-label" for="root_folder_id">ID de la carpeta o Unidad compartida</label>
+                        <input class="form-control font-monospace" id="root_folder_id" name="root_folder_id" type="text"
+                               value="{{ settings.root_folder_id }}" required
+                               placeholder="ID del final de drive.google.com/drive/folders/&lt;ID&gt;">
+                        <div class="form-text">
+                            Comparta esta carpeta con <code>{{ settings.service_account_email ?: 'la cuenta de servicio' }}</code>
+                            como Gestor de contenido.
+                        </div>
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label" for="folder_name">Nombre descriptivo (opcional)</label>
+                        <input class="form-control" id="folder_name" name="folder_name" type="text"
+                               value="{{ settings.folder_name }}" maxlength="255">
+                    </div>
+                </div>
+                <button class="btn btn-outline-primary mt-3" type="submit" name="action" value="save_folder_sa">
+                    Guardar carpeta
+                </button>
+            </form>
+        {% endif %}
+
+        <hr>
+
+        {% if settings.last_test_at %}
+            {% if settings.last_test_ok == '1' %}
+                <div class="alert alert-success">
+                    <i class="ti ti-circle-check me-1"></i>
+                    Prueba superada el {{ settings.last_test_at }}: se subió y eliminó un archivo de prueba en la carpeta.
+                </div>
+            {% else %}
+                <div class="alert alert-danger">
+                    <i class="ti ti-alert-triangle me-1"></i>
+                    Prueba fallida el {{ settings.last_test_at }}: {{ settings.last_test_error }}
+                </div>
+            {% endif %}
+        {% endif %}
+
+        {% if settings.is_configured %}
+            <div class="alert alert-success">
+                <strong>El plugin está activo.</strong> Los nuevos documentos se subirán a Google Drive y las descargas
+                se servirán desde el plugin.
+            </div>
+        {% endif %}
+
+        <form method="post" action="{{ form_url }}" class="d-flex gap-2 flex-wrap align-items-center">
+            <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="return_step" value="5">
+            <button class="btn btn-primary" type="submit" name="action" value="test"
+                    {% if not settings.is_provisioned %}disabled{% endif %}>
+                <i class="ti ti-plug-connected me-1"></i>Probar conexión y activar
+            </button>
+            {% if not settings.is_provisioned %}
+                <span class="text-muted small">
+                    Complete credenciales, conexión y carpeta para habilitar la prueba.
+                </span>
+            {% endif %}
+            <a class="btn btn-outline-secondary ms-auto" href="{{ form_url }}?step=4">Atrás</a>
         </form>
     </div>
 </div>
+{% endif %}
 
-<div class="card">
+<div class="card mb-3">
     <div class="card-header">
-        <h3 class="card-title">Desinstalación</h3>
+        <h3 class="card-title">Opciones de almacenamiento y rendimiento</h3>
     </div>
     <div class="card-body">
-        <p>Documentos almacenados en Google Drive: <strong>{{ pending_documents }}</strong></p>
-        <p class="text-muted">
-            "Migrar a local" descarga cada archivo al servidor de GLPI, verifica su MD5 y quita el mapeo.
-            Las copias en Google Drive se conservan. Debe ejecutarlo antes de desinstalar el plugin.
-        </p>
         <form method="post" action="{{ form_url }}">
             <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
-            <button class="btn btn-warning" type="submit" name="action" value="migrate"
-                onclick="return confirm('¿Descargar todos los documentos a GLPI y quitar el mapeo?');"
-                {% if pending_documents == 0 %}disabled{% endif %}>
-                Migrar a local y preparar desinstalación
+            <input type="hidden" name="return_step" value="{{ step }}">
+
+            <div class="row g-3">
+                <div class="col-12">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="delete_local" name="delete_local" value="1"
+                               {% if settings.delete_local %}checked{% endif %}>
+                        <label class="form-check-label" for="delete_local">
+                            Eliminar el archivo local después de subirlo correctamente a Google Drive
+                        </label>
+                        <div class="form-text">
+                            Recomendado: evita duplicar el almacenamiento. Si se desactiva, los archivos permanecen en el
+                            servidor de GLPI además de en Drive. El borrado lo hace la tarea automática, alrededor de una hora después.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-md-6">
+                    <label class="form-label" for="max_file_mb">Límite de tamaño por archivo para Drive (MB)</label>
+                    <input class="form-control" type="number" id="max_file_mb" name="max_file_mb"
+                           min="0" max="{{ max_file_limit }}" step="1" value="{{ settings.max_file_mb }}">
+                    <div class="form-text">
+                        0 = usar el límite de GLPI ({{ glpi_max_file_mb }} MB). Máximo configurable: {{ max_file_limit }} MB.
+                        Los archivos que superen el límite se conservan solo en local.
+                    </div>
+                </div>
+
+                <div class="col-md-6">
+                    <label class="form-label" for="chunk_mb">Tamaño de bloque de subida (MB)</label>
+                    <select class="form-select" id="chunk_mb" name="chunk_mb">
+                        {% for size in chunk_min..chunk_max %}
+                            <option value="{{ size }}" {% if size == settings.chunk_mb %}selected{% endif %}>{{ size }} MB</option>
+                        {% endfor %}
+                    </select>
+                    <div class="form-text">Tamaño de cada fragmento de la subida reanudable.</div>
+                </div>
+
+                <div class="col-md-6">
+                    <label class="form-label" for="cache_days">Días de copia local en caché para descargas</label>
+                    <select class="form-select" id="cache_days" name="cache_days">
+                        {% for day in cache_min..cache_max %}
+                            <option value="{{ day }}" {% if day == settings.cache_days %}selected{% endif %}>
+                                {% if day == 0 %}0 días (streaming directo, sin guardar en disco){% else %}{{ day }} días{% endif %}
+                            </option>
+                        {% endfor %}
+                    </select>
+                    <div class="form-text">
+                        Por defecto 0: las descargas se transmiten directamente desde Drive sin escribir en el servidor.
+                    </div>
+                </div>
+
+                <div class="col-md-6">
+                    <label class="form-label" for="log_level">Nivel de registro</label>
+                    <select class="form-select" id="log_level" name="log_level">
+                        {% for level in log_levels %}
+                            <option value="{{ level }}" {% if level == settings.log_level %}selected{% endif %}>
+                                {% if level == 'error' %}Solo errores{% elseif level == 'info' %}Información{% else %}Depuración{% endif %} ({{ level }})
+                            </option>
+                        {% endfor %}
+                    </select>
+                    <div class="form-text">Archivo: <code>files/_log/gdrivestorage.log</code>.</div>
+                </div>
+            </div>
+
+            <button class="btn btn-primary mt-3" type="submit" name="action" value="save_options">
+                Guardar opciones
             </button>
         </form>
     </div>
 </div>
+
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title">Mantenimiento y desinstalación</h3>
+    </div>
+    <div class="card-body">
+        <p>Documentos almacenados en Google Drive: <strong>{{ pending_documents }}</strong></p>
+        <p class="text-muted">
+            <strong>Migrar a local</strong> descarga cada archivo al servidor de GLPI, verifica su contenido y elimina el mapeo.
+            Las copias en Google Drive se conservan. Debe ejecutarlo antes de desinstalar el plugin.
+        </p>
+
+        <div class="d-flex gap-2 flex-wrap">
+            <form method="post" action="{{ form_url }}">
+                <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="return_step" value="{{ step }}">
+                <button class="btn btn-warning" type="submit" name="action" value="migrate"
+                        onclick="return confirm('¿Descargar todos los documentos a GLPI y quitar el mapeo?');"
+                        {% if pending_documents == 0 %}disabled{% endif %}>
+                    <i class="ti ti-download me-1"></i>Migrar a local
+                </button>
+            </form>
+
+            <form method="post" action="{{ form_url }}">
+                <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="return_step" value="{{ step }}">
+                <button class="btn btn-outline-danger" type="submit" name="action" value="reset"
+                        onclick="return confirm('¿Reiniciar toda la configuración del plugin? Se revocará el acceso OAuth. Los archivos en Drive y el mapeo no se eliminan.');">
+                    <i class="ti ti-restore me-1"></i>Reiniciar configuración
+                </button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script src="{{ plugin_web_dir }}/js/config.js"></script>
