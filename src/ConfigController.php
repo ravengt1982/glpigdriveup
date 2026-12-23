@@ -256,6 +256,8 @@ final class ConfigController
             'auth_mode' => $settings['auth_mode'],
             'csrf_token' => Security::csrfToken(),
             'pending_documents' => Mapping::count(),
+            'pending_deletions' => RemoteDeletions::count(),
+            'pending_deletions_error' => RemoteDeletions::lastError(),
             'cache_min' => Settings::CACHE_MIN_DAYS,
             'cache_max' => Settings::CACHE_MAX_DAYS,
             'chunk_min' => Settings::CHUNK_MB_MIN,

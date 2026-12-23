@@ -3,9 +3,11 @@
 include('../../../inc/includes.php');
 
 use Glpi\Exception\Http\AccessDeniedHttpException;
+use Glpi\Exception\Http\HttpException;
 use Glpi\Exception\Http\NotFoundHttpException;
 use GlpiPlugin\Gdrivestorage\DocumentHandler;
 use GlpiPlugin\Gdrivestorage\DriveClient;
+use GlpiPlugin\Gdrivestorage\IntegrityException;
 use GlpiPlugin\Gdrivestorage\Mapping;
 use GlpiPlugin\Gdrivestorage\Settings;
 
@@ -38,39 +40,73 @@ if ($mime === '') {
     $mime = 'application/octet-stream';
 }
 
-// La ruta local depende del contenido del archivo: si existe, es siempre el vigente.
-if (is_file($localPath)) {
-    while (ob_get_level() > 0) {
-        ob_end_clean();
-    }
-    DriveClient::sendHeaders($mime, $fileName, (int) filesize($localPath));
-    readfile($localPath);
-    exit;
-}
+// Como GLPI, un archivo que no coincide con la suma registrada no se entrega.
+$isIntact = DocumentHandler::isIntact($localPath, $document);
 
-if ($mapping === null) {
+if (!$isIntact && $mapping === null) {
+    if (is_file($localPath)) {
+        $exception = new HttpException(500);
+        $exception->setMessageToDisplay(__('File is altered (bad checksum)'));
+        throw $exception;
+    }
     $exception = new NotFoundHttpException();
     $exception->setMessageToDisplay(sprintf(__('File %s not found.'), $fileName));
     throw $exception;
 }
 
+$temporary = null;
+$handle = false;
+
 try {
-    $drive = DriveClient::fromSettings();
-    $cacheDays = Settings::cacheDays();
-    $cachePath = $cacheDays > 0 ? $localPath : null;
+    if (!$isIntact) {
+        $cacheDays = Settings::cacheDays();
+        $directory = dirname($localPath);
+        $useCache = $cacheDays > 0 && (is_dir($directory) || @mkdir($directory, 0755, true)) && is_writable($directory);
+        if (!$useCache) {
+            $temporary = GLPI_TMP_DIR . '/gdrivestorage_' . bin2hex(random_bytes(12));
+        }
 
-    $drive->streamFile((string) $mapping['drive_file_id'], $fileName, $mime, $cachePath);
+        // Se verifica completo antes de enviar nada: después ya no se podría avisar del error.
+        DriveClient::fromSettings()->downloadToFile(
+            (string) $mapping['drive_file_id'],
+            $temporary ?? $localPath,
+            (string) ($document->fields['sha1sum'] ?? ''),
+            (string) ($mapping['md5_checksum'] ?? '')
+        );
 
-    if ($cachePath !== null && is_file($cachePath)) {
-        Mapping::setCacheExpiry($documentId, date('Y-m-d H:i:s', time() + $cacheDays * DAY_TIMESTAMP));
+        if ($useCache) {
+            Mapping::setCacheExpiry($documentId, date('Y-m-d H:i:s', time() + $cacheDays * DAY_TIMESTAMP));
+        }
+    }
+
+    $handle = fopen($temporary ?? $localPath, 'rb');
+    if ($handle === false) {
+        throw new RuntimeException('No se pudo abrir el archivo descargado.');
     }
 } catch (Throwable $e) {
+    $isAltered = $e instanceof IntegrityException;
     DocumentHandler::log("Descarga documento $documentId fallida: " . $e->getMessage(), 'error');
-    if (!headers_sent()) {
-        http_response_code(503);
-        header('Content-Type: text/plain; charset=UTF-8');
+    http_response_code($isAltered ? 500 : 503);
+    header('Content-Type: text/plain; charset=UTF-8');
+    echo $isAltered
+        ? 'La copia de este documento en Google Drive fue modificada o está dañada, por eso no se entrega. Avise al administrador.'
+        : 'El documento no está disponible temporalmente. Intente más tarde.';
+    exit;
+} finally {
+    // En Linux el archivo ya abierto se puede seguir leyendo, y así no queda en disco si se cancela la descarga.
+    if ($temporary !== null && is_file($temporary)) {
+        @unlink($temporary);
     }
-    echo 'El documento no está disponible temporalmente. Intente más tarde.';
+}
+
+while (ob_get_level() > 0) {
+    ob_end_clean();
+}
+DriveClient::sendHeaders($mime, $fileName, (int) fstat($handle)['size']);
+fpassthru($handle);
+fclose($handle);
+if ($temporary !== null && is_file($temporary)) {
+    @unlink($temporary);
 }
 
 exit;

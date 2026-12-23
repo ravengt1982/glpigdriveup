@@ -5,6 +5,7 @@ use GlpiPlugin\Gdrivestorage\Cron;
 use GlpiPlugin\Gdrivestorage\DocumentHandler;
 use GlpiPlugin\Gdrivestorage\Mapping;
 use GlpiPlugin\Gdrivestorage\OAuthManager;
+use GlpiPlugin\Gdrivestorage\RemoteDeletions;
 use GlpiPlugin\Gdrivestorage\Settings;
 
 if (file_exists(__DIR__ . '/vendor/autoload.php')) {
@@ -37,6 +38,28 @@ function plugin_gdrivestorage_install()
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
     }
+
+    $deletions = RemoteDeletions::TABLE;
+
+    if (!$DB->tableExists($deletions)) {
+        $DB->doQuery(
+            "CREATE TABLE `$deletions` (
+                `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+                `documents_id` INT UNSIGNED NOT NULL,
+                `drive_file_id` VARCHAR(255) NOT NULL,
+                `last_attempt_at` TIMESTAMP NULL DEFAULT NULL,
+                `last_error` TEXT DEFAULT NULL,
+                `date_creation` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `drive_file_id` (`drive_file_id`),
+                KEY `last_attempt_at` (`last_attempt_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+    }
+
+    // Hasta 2.0.2, si fallaba la eliminación en Drive de un documento purgado solo
+    // quedaba su registro, que nadie reintentaba.
+    RemoteDeletions::enqueueOrphans();
 
     $current = Config::getConfigurationValues(Settings::CONTEXT);
 
@@ -103,7 +126,7 @@ function plugin_gdrivestorage_register_cron(): void
         HOUR_TIMESTAMP,
         [
             'mode' => CronTask::MODE_INTERNAL,
-            'comment' => 'Elimina las copias locales de caché vencidas de GDrive Storage',
+            'comment' => 'Elimina las copias locales vencidas y reintenta las eliminaciones pendientes en Google Drive',
         ]
     );
 }
@@ -126,6 +149,24 @@ function plugin_gdrivestorage_uninstall()
         throw $exception;
     }
 
+    // Último intento, antes de revocar el acceso a Google.
+    if ($DB->tableExists(RemoteDeletions::TABLE)) {
+        try {
+            RemoteDeletions::retryPending();
+        } catch (Throwable $e) {
+            DocumentHandler::log('Desinstalación: ' . $e->getMessage(), 'error');
+        }
+
+        $pending = RemoteDeletions::pendingFileIds();
+        if ($pending !== []) {
+            DocumentHandler::log(
+                'Desinstalación: estos archivos de documentos ya eliminados siguen en Google Drive y deben borrarse a mano: '
+                    . implode(', ', $pending),
+                'error'
+            );
+        }
+    }
+
     try {
         if (Settings::authMode() === Settings::AUTH_OAUTH) {
             $token = Settings::oauthRefreshToken();
@@ -139,6 +180,9 @@ function plugin_gdrivestorage_uninstall()
 
     if ($DB->tableExists($table)) {
         $DB->doQuery("DROP TABLE `$table`");
+    }
+    if ($DB->tableExists(RemoteDeletions::TABLE)) {
+        $DB->doQuery('DROP TABLE `' . RemoteDeletions::TABLE . '`');
     }
 
     $DB->delete('glpi_configs', ['context' => Settings::CONTEXT]);

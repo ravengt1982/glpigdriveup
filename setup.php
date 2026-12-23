@@ -4,7 +4,7 @@
  * GDrive Storage - almacenamiento de documentos de GLPI en Google Drive.
  */
 
-define('PLUGIN_GDRIVESTORAGE_VERSION', '2.0.2');
+define('PLUGIN_GDRIVESTORAGE_VERSION', '2.0.3');
 define('PLUGIN_GDRIVESTORAGE_MIN_GLPI', '12.0.0');
 define('PLUGIN_GDRIVESTORAGE_MAX_GLPI', '12.0.99');
 

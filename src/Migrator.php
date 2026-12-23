@@ -10,6 +10,17 @@ final class Migrator
     public static function run(): array
     {
         $report = ['total' => 0, 'ok' => 0, 'failed' => []];
+        $cleared = RemoteDeletions::enqueueOrphans();
+        if ($cleared > 0) {
+            DocumentHandler::log(
+                "Migración: $cleared documentos ya no existen en GLPI; sus archivos quedan pendientes de eliminar en Drive."
+            );
+        }
+
+        if (Mapping::count() === 0) {
+            return $report;
+        }
+
         $drive = DriveClient::fromSettings();
 
         foreach (Mapping::all() as $row) {
@@ -29,7 +40,12 @@ final class Migrator
 
                 // Si el archivo vigente ya está en local no se toca.
                 if (!is_file($target) || ($sha1 !== '' && sha1_file($target) !== $sha1)) {
-                    $drive->downloadToFile((string) $row['drive_file_id'], $target, $sha1);
+                    $drive->downloadToFile(
+                        (string) $row['drive_file_id'],
+                        $target,
+                        $sha1,
+                        (string) ($row['md5_checksum'] ?? '')
+                    );
                 }
 
                 Mapping::deleteByDocument($documentId);

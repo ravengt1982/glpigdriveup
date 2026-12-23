@@ -274,67 +274,15 @@ final class DriveClient
         return (string) $status->getId();
     }
 
-    public function streamFile(string $driveFileId, string $fileName, string $mimeType, ?string $cachePath = null): void
-    {
-        $meta = $this->service->files->get($driveFileId, [
-            'fields' => 'size',
-            'supportsAllDrives' => true,
-        ]);
-        $size = $meta->getSize() !== null ? (int) $meta->getSize() : null;
-
-        $response = $this->client->authorize()->get(
-            self::FILES_ENDPOINT . rawurlencode($driveFileId) . '?alt=media&supportsAllDrives=true',
-            ['stream' => true]
-        );
-
-        while (ob_get_level() > 0) {
-            ob_end_clean();
-        }
-
-        self::sendHeaders($mimeType, $fileName, $size);
-
-        $body = $response->getBody();
-        $partial = null;
-        $out = false;
-
-        if ($cachePath !== null) {
-            $dir = dirname($cachePath);
-            if (!is_dir($dir)) {
-                @mkdir($dir, 0755, true);
-            }
-            $partial = $cachePath . '.part';
-            $out = @fopen($partial, 'wb');
-        }
-
-        try {
-            while (!$body->eof() && !connection_aborted()) {
-                $chunk = $body->read(self::READ_CHUNK);
-                echo $chunk;
-                if ($out !== false) {
-                    fwrite($out, $chunk);
-                }
-                flush();
-            }
-            $completed = $body->eof() && !connection_aborted();
-        } finally {
-            if ($out !== false) {
-                fclose($out);
-            }
-            if ($partial !== null) {
-                if (isset($completed) && $completed) {
-                    rename($partial, $cachePath);
-                } else {
-                    @unlink($partial);
-                }
-            }
-        }
-    }
-
     /**
      * Descarga a un temporal y solo reemplaza el destino si el contenido es el esperado.
      */
-    public function downloadToFile(string $driveFileId, string $targetPath, string $expectedSha1 = ''): void
-    {
+    public function downloadToFile(
+        string $driveFileId,
+        string $targetPath,
+        string $expectedSha1 = '',
+        string $expectedMd5 = ''
+    ): void {
         $dir = dirname($targetPath);
         if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
             throw new RuntimeException('No se pudo crear el directorio: ' . $dir);
@@ -344,6 +292,13 @@ final class DriveClient
             self::FILES_ENDPOINT . rawurlencode($driveFileId) . '?alt=media&supportsAllDrives=true',
             ['stream' => true]
         );
+        $status = $response->getStatusCode();
+        if ($status !== 200) {
+            $detail = json_decode($response->getBody()->read(self::READ_CHUNK), true)['error']['message'] ?? '';
+            throw new RuntimeException(
+                "Google Drive respondió con el código $status" . (is_string($detail) && $detail !== '' ? ": $detail" : '.')
+            );
+        }
 
         $partial = $targetPath . '.' . bin2hex(random_bytes(4)) . '.part';
         $out = fopen($partial, 'wb');
@@ -351,7 +306,10 @@ final class DriveClient
             throw new RuntimeException('No se pudo crear el archivo temporal: ' . $partial);
         }
 
-        $context = hash_init('sha1');
+        // GLPI guarda el SHA-1; los documentos muy antiguos pueden no tenerlo.
+        $algorithm = $expectedSha1 !== '' ? 'sha1' : 'md5';
+        $expected = strtolower($expectedSha1 !== '' ? $expectedSha1 : $expectedMd5);
+        $context = hash_init($algorithm);
         $body = $response->getBody();
 
         try {
@@ -370,9 +328,15 @@ final class DriveClient
 
         fclose($out);
 
-        if ($expectedSha1 !== '' && !hash_equals(strtolower($expectedSha1), hash_final($context))) {
+        $length = $response->getHeaderLine('Content-Length');
+        if (ctype_digit($length) && filesize($partial) < (int) $length) {
             @unlink($partial);
-            throw new RuntimeException('El archivo de Google Drive no coincide con el documento de GLPI.');
+            throw new RuntimeException('La descarga desde Google Drive se interrumpió.');
+        }
+
+        if ($expected !== '' && !hash_equals($expected, hash_final($context))) {
+            @unlink($partial);
+            throw new IntegrityException('El archivo de Google Drive no coincide con el documento de GLPI.');
         }
 
         if (!rename($partial, $targetPath)) {
@@ -381,7 +345,10 @@ final class DriveClient
         }
     }
 
-    public function deleteFile(string $driveFileId): void
+    /**
+     * @return bool false si Drive no encuentra el archivo: no existe o la cuenta no puede verlo
+     */
+    public function deleteFile(string $driveFileId): bool
     {
         try {
             $this->service->files->delete($driveFileId, ['supportsAllDrives' => true]);
@@ -389,15 +356,61 @@ final class DriveClient
             if ((int) $e->getCode() !== 404) {
                 throw $e;
             }
+
+            return false;
         }
+
+        return true;
+    }
+
+    /**
+     * Tamaño y MD5 del archivo según Drive, o null si no existe, no es visible o está en la papelera.
+     *
+     * @return array{size: ?int, md5: string}|null
+     */
+    public function fileState(string $driveFileId): ?array
+    {
+        try {
+            $file = $this->service->files->get($driveFileId, [
+                'fields' => 'size,md5Checksum,trashed',
+                'supportsAllDrives' => true,
+            ]);
+        } catch (GoogleServiceException $e) {
+            if ((int) $e->getCode() !== 404) {
+                throw $e;
+            }
+
+            return null;
+        }
+
+        if ($file->getTrashed()) {
+            return null;
+        }
+
+        return [
+            'size' => $file->getSize() !== null ? (int) $file->getSize() : null,
+            'md5' => strtolower((string) $file->getMd5Checksum()),
+        ];
+    }
+
+    /**
+     * Igual que GLPI: conserva solo `tipo/subtipo`. Un valor mal formado, como
+     * `image/png,text/html`, haría que el navegador abriera el archivo como página web.
+     */
+    public static function normalizeMime(string $mime): string
+    {
+        $mime = preg_replace('/[\x00-\x1F\x7F]/', '', $mime) ?? '';
+        $mime = strtolower(trim(explode(';', $mime, 2)[0]));
+
+        return preg_match('#^[a-z0-9_.+-]+/[a-z0-9_.+-]+$#D', $mime) === 1 ? $mime : 'application/octet-stream';
     }
 
     public static function sendHeaders(string $mimeType, string $fileName, ?int $size): void
     {
         // Como GLPI: un SVG puede contener scripts, así que siempre se descarga.
-        $baseMime = strtolower(trim(explode(';', $mimeType)[0]));
-        $inline = $baseMime === 'application/pdf'
-            || (str_starts_with($baseMime, 'image/') && !str_starts_with($baseMime, 'image/svg'));
+        $mimeType = self::normalizeMime($mimeType);
+        $inline = $mimeType === 'application/pdf'
+            || (str_starts_with($mimeType, 'image/') && !str_starts_with($mimeType, 'image/svg'));
         $ascii = preg_replace('/[^\x20-\x7E]|["\\\\]/', '_', $fileName) ?? 'archivo';
 
         header('Content-Type: ' . $mimeType);

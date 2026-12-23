@@ -549,12 +549,12 @@
                     <select class="form-select" id="cache_days" name="cache_days">
                         {% for day in cache_min..cache_max %}
                             <option value="{{ day }}" {% if day == settings.cache_days %}selected{% endif %}>
-                                {% if day == 0 %}0 días (streaming directo, sin guardar en disco){% else %}{{ day }} días{% endif %}
+                                {% if day == 0 %}0 días (sin conservar copia en el servidor){% else %}{{ day }} días{% endif %}
                             </option>
                         {% endfor %}
                     </select>
                     <div class="form-text">
-                        Por defecto 0: las descargas se transmiten directamente desde Drive sin escribir en el servidor.
+                        Por defecto 0: cada descarga se trae de Drive a un archivo temporal, se verifica y se entrega sin conservarla.
                     </div>
                 </div>
 
@@ -584,6 +584,16 @@
     </div>
     <div class="card-body">
         <p>Documentos almacenados en Google Drive: <strong>{{ pending_documents }}</strong></p>
+        {% if pending_deletions > 0 %}
+            <div class="alert alert-warning">
+                <i class="ti ti-alert-triangle me-1"></i>
+                <div>
+                    Archivos de documentos ya eliminados en GLPI que siguen en Google Drive: <strong>{{ pending_deletions }}</strong>.
+                    La tarea automática reintenta eliminarlos.
+                    {% if pending_deletions_error %}<br>Último error: {{ pending_deletions_error }}{% endif %}
+                </div>
+            </div>
+        {% endif %}
         <p class="text-muted">
             <strong>Migrar a local</strong> descarga cada archivo al servidor de GLPI, verifica su contenido y elimina el mapeo.
             Las copias en Google Drive se conservan. Debe ejecutarlo antes de desinstalar el plugin.

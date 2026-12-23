@@ -2,6 +2,25 @@
 
 Todos los cambios relevantes del plugin GDrive Storage para GLPI.
 
+## [2.0.3] - 2026-12-23
+
+### Seguridad
+
+- Las descargas se verifican con la suma SHA-1 de GLPI antes de entregarse. Un archivo modificado en Google Drive, incompleto, o un error de Google ya no se entrega como si fuera el documento.
+- El tipo de archivo se limpia igual que en GLPI: un valor mal formado ya no puede abrirse como página web.
+
+### Corregido
+
+- Si falla la eliminación en Google Drive de un documento purgado o reemplazado, la tarea automática la reintenta. La configuración muestra las pendientes. Al actualizar se incluyen las que hubieran quedado de versiones anteriores.
+- «Migrar a local» ya no falla por documentos que no existen en GLPI, lo que impedía desinstalar.
+- El archivo local solo se borra después de comprobar que Google Drive tiene el mismo contenido.
+- Una descarga dañada o interrumpida ya no queda en la caché local, y las que hubiera se eliminan al vencer.
+
+### Cambiado
+
+- La descarga empieza cuando el servidor ya recibió el archivo completo de Google Drive.
+- La actualización crea la tabla `glpi_plugin_gdrivestorage_deletions`.
+
 ## [2.0.2] - 2026-12-23
 
 ### Corregido

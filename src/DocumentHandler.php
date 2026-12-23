@@ -10,6 +10,7 @@ final class DocumentHandler
 {
     private const LEVEL_WEIGHT = [
         'error' => 1,
+        'warning' => 1,
         'info' => 2,
         'debug' => 3,
     ];
@@ -51,7 +52,6 @@ final class DocumentHandler
             return;
         }
 
-        $drive = null;
         $remoteId = null;
 
         try {
@@ -59,12 +59,14 @@ final class DocumentHandler
             $fileName = (string) ($item->fields['filename'] ?? basename($filepath));
             $mime = (string) ($item->fields['mime'] ?? '');
             if ($mime === '') {
-                $mime = mime_content_type($localPath) ?: 'application/octet-stream';
+                $mime = mime_content_type($localPath) ?: '';
             }
+            $mime = DriveClient::normalizeMime($mime);
 
-            $md5 = md5_file($localPath);
+            $md5 = (string) md5_file($localPath);
             $folderId = $drive->ensureYearFolder((string) date('Y'));
             $remoteId = $drive->uploadFile($localPath, $fileName, $mime, $folderId);
+            self::checkUpload($drive, $remoteId, $md5, $size, $documentId);
 
             Mapping::insert([
                 'documents_id' => $documentId,
@@ -75,9 +77,9 @@ final class DocumentHandler
                 'md5_checksum' => $md5,
             ]);
         } catch (Throwable $e) {
-            if ($drive !== null && $remoteId !== null) {
+            if ($remoteId !== null) {
                 try {
-                    $drive->deleteFile($remoteId);
+                    RemoteDeletions::request($remoteId, $documentId);
                 } catch (Throwable $rollbackError) {
                     self::log(
                         "Documento $documentId: no se pudo revertir la subida ($remoteId): " . $rollbackError->getMessage(),
@@ -120,16 +122,7 @@ final class DocumentHandler
             // Primero el mapeo: desde aquí el archivo local nuevo es el único válido.
             Mapping::deleteByDocument($documentId);
 
-            $oldRemoteId = (string) $mapping['drive_file_id'];
-            try {
-                DriveClient::fromSettings()->deleteFile($oldRemoteId);
-            } catch (Throwable $e) {
-                self::log(
-                    "Documento $documentId: archivo reemplazado, pero no se pudo eliminar la versión anterior en Drive ($oldRemoteId). "
-                        . $e->getMessage(),
-                    'error'
-                );
-            }
+            RemoteDeletions::request((string) $mapping['drive_file_id'], $documentId);
         }
 
         self::onDocumentAdd($item);
@@ -149,7 +142,7 @@ final class DocumentHandler
         $expiry = self::graceExpiry();
         $localPath = self::localPath((string) $document->fields['filepath']);
 
-        if (is_file($localPath)) {
+        if (self::isIntact($localPath, $document)) {
             if (!empty($mapping['cache_expires_at']) && $mapping['cache_expires_at'] < $expiry) {
                 Mapping::setCacheExpiry($documentId, $expiry);
             }
@@ -160,7 +153,8 @@ final class DocumentHandler
             DriveClient::fromSettings()->downloadToFile(
                 (string) $mapping['drive_file_id'],
                 $localPath,
-                (string) ($document->fields['sha1sum'] ?? '')
+                (string) ($document->fields['sha1sum'] ?? ''),
+                (string) ($mapping['md5_checksum'] ?? '')
             );
             Mapping::setCacheExpiry($documentId, $expiry);
         } catch (Throwable $e) {
@@ -182,16 +176,7 @@ final class DocumentHandler
             return;
         }
 
-        try {
-            DriveClient::fromSettings()->deleteFile((string) $mapping['drive_file_id']);
-        } catch (Throwable $e) {
-            self::log(
-                "Documento $documentId: no se pudo eliminar en Drive, se conserva el mapeo para reintentar. " . $e->getMessage(),
-                'error'
-            );
-            return;
-        }
-
+        RemoteDeletions::request((string) $mapping['drive_file_id'], $documentId);
         Mapping::deleteByDocument($documentId);
 
         $filepath = (string) ($item->fields['filepath'] ?? '');
@@ -202,6 +187,42 @@ final class DocumentHandler
         ) {
             @unlink(self::localPath($filepath));
         }
+    }
+
+    /**
+     * Descarta la subida si Drive guardó otro contenido. Si no se puede consultar se da
+     * por buena: la tarea automática vuelve a comprobarla antes de borrar el archivo local.
+     */
+    private static function checkUpload(DriveClient $drive, string $remoteId, string $md5, int $size, int $documentId): void
+    {
+        try {
+            $remote = $drive->fileState($remoteId);
+        } catch (Throwable $e) {
+            self::log("Documento $documentId: no se pudo comprobar la copia de Drive tras subirla. " . $e->getMessage(), 'warning');
+            return;
+        }
+
+        if (
+            $remote === null
+            || ($remote['size'] !== null && $remote['size'] !== $size)
+            || ($remote['md5'] !== '' && !hash_equals($md5, $remote['md5']))
+        ) {
+            throw new IntegrityException('La copia guardada en Google Drive no coincide con el archivo original.');
+        }
+    }
+
+    /**
+     * Indica si el archivo local existe y es el que GLPI registró para el documento.
+     */
+    public static function isIntact(string $localPath, Document $document): bool
+    {
+        if (!is_file($localPath)) {
+            return false;
+        }
+
+        $sha1 = strtolower((string) ($document->fields['sha1sum'] ?? ''));
+
+        return $sha1 === '' || hash_equals($sha1, (string) sha1_file($localPath));
     }
 
     public static function localPath(string $filepath): string
